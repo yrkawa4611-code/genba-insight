@@ -4,10 +4,10 @@ services:
     container_name: genba-insight-db
     environment:
       POSTGRES_USER: genba
-      POSTGRES_PASSWORD: genba
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env}
       POSTGRES_DB: genba_insight
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - genba_insight_db_data:/var/lib/postgresql/data
 

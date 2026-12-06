@@ -1,37 +1,26 @@
-const tokenStorageKey = "genba_insight_token";
+const sessionStorageKey = "genba_insight_authenticated";
+// Remove credentials left by the previous localStorage-based implementation.
+localStorage.removeItem("genba_insight_token");
 
 export const apiUrl = (
-  import.meta.env.VITE_API_URL ?? "http://localhost:3000"
+  import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? "/api" : "http://localhost:3000")
 ).replace(/\/$/, "");
 
-export const saveToken = (token: string) => {
-  localStorage.setItem(tokenStorageKey, token);
-};
-
-export const getToken = () => localStorage.getItem(tokenStorageKey);
-
-export const clearToken = () => {
-  localStorage.removeItem(tokenStorageKey);
-};
+export const markAuthenticated = () => localStorage.setItem(sessionStorageKey, "yes");
+export const hasSession = () => localStorage.getItem(sessionStorageKey) === "yes";
+export const clearSession = () => localStorage.removeItem(sessionStorageKey);
 
 export const authFetch = async (
   input: RequestInfo | URL,
   init: RequestInit = {},
 ) => {
-  const headers = new Headers(init.headers);
-  const token = getToken();
-
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-
   const response = await fetch(input, {
     ...init,
-    headers,
+    credentials: "include",
   });
 
   if (response.status === 401) {
-    clearToken();
+    clearSession();
     window.location.assign("/");
   }
 

@@ -6,24 +6,31 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "accounts:list": "tsx scripts/reset-password.ts --list",
+    "password:reset": "tsx scripts/reset-password.ts",
+    "check:admin": "tsc -p tsconfig.admin.json",
+    "admin:bootstrap": "tsx scripts/reset-password.ts --bootstrap",
+    "generate": "prisma generate",
+    "start:hosted": "node dist/hosted.js",
+    "migrate:deploy": "prisma migrate deploy"
   },
   "dependencies": {
-    "@hono/node-server": "^2.0.11",
-    "@hono/zod-validator": "^0.9.0",
-    "@prisma/adapter-pg": "^7.9.1",
-    "@prisma/client": "^7.9.1",
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-validator": "^0.9.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.4.2",
-    "hono": "^4.12.31",
+    "hono": "^4.13.23",
     "pg": "^8.22.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
     "@types/pg": "^8.20.0",
-    "prisma": "^7.9.0",
+    "prisma": "^7.10.1",
     "tsx": "^4.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "~6.0.3"
   }
 }

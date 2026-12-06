@@ -3,3 +3,8 @@ apps/node_modules
 dist
 apps/dist
 .turbo/
+.env
+.env.*
+!.env.example
+.local-backups/
+output/

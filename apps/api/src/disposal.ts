@@ -23,3 +23,6 @@ export function calculateDisposal(input: unknown) {
   z.number().int().min(0).max(2_147_483_647).parse(amount);
   return { ...data, disposalSubtotal, disposalTaxAmount, amount };
 }
+
+export const isLegacyDisposal = (entry: { category: string; detail?: string | null; disposalQuantity: unknown; disposalUnit: unknown; disposalUnitPrice: unknown; disposalTaxRate: unknown }) =>
+  entry.category === "DISPOSAL" && entry.detail !== "金属" && entry.disposalQuantity === null && entry.disposalUnit === null && entry.disposalUnitPrice === null && entry.disposalTaxRate === null;

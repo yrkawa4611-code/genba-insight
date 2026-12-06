@@ -1,6 +1,8 @@
+import { accountingNote, taxReviewNote } from "../profit";
+import { useUnsavedChanges } from "../components/UnsavedChanges";
 import ScheduleFields from "../components/ScheduleFields";
 import { japanToday } from "../schedule";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 type Project = {
@@ -11,6 +13,7 @@ type Project = {
   structure: string;
   areaTsubo: number;
   contractPrice: number;
+  taxBasisConfirmed: boolean;
   calendarEntryId?: number;
   startDate: string;
   plannedEndDate: string | null;
@@ -32,23 +35,28 @@ export default function ProjectCreatePage({ addProject }: Props) {
   const [address, setAddress] = useState("");
   const [structure, setStructure] = useState("");
   const [areaTsubo, setAreaTsubo] = useState("");
+  const [taxBasisConfirmed, setTaxBasisConfirmed] = useState(false);
   const [contractPrice, setContractPrice] = useState("");
   const [startDate, setStartDate] = useState(params.get("startDate") || "");
   const [plannedEndDate, setPlannedEndDate] = useState(params.get("plannedEndDate") || "");
   const [completedDate, setCompletedDate] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const unsaved = useUnsavedChanges([additionalWork, laborUnitPrice, name, targetProfitMargin, address, structure, areaTsubo, taxBasisConfirmed, contractPrice, startDate, plannedEndDate, completedDate]);
 
   const unitPrice = Number(areaTsubo) > 0 ? Number(contractPrice) / Number(areaTsubo) : 0;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting.current) return;
     setError("");
     if ((plannedEndDate && plannedEndDate < startDate) || (completedDate && completedDate < startDate) || (completedDate && completedDate > japanToday())) {
       setError("完工予定日・完工日は着工日以降、完工日は今日以前で入力してください。");
       return;
     }
+    submitting.current = true;
     setIsSubmitting(true);
 
     try {
@@ -62,24 +70,30 @@ export default function ProjectCreatePage({ addProject }: Props) {
         structure,
         areaTsubo: Number(areaTsubo),
         contractPrice: Number(contractPrice),
+        taxBasisConfirmed,
         startDate,
         plannedEndDate: plannedEndDate || null,
         completedDate: completedDate || null,
       });
+      unsaved.reset();
       navigate(calendarEntryId ? "/projects/calendar" : "/projects");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "通信エラーが発生しました。");
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
 
   return (
     <div style={{ padding: "16px" }}>
+      {unsaved.confirmation}
       <h1>現場登録</h1>
+      {calendarEntryId && <p>予定は保存済みです。登録をやめてもカレンダーに残ります。</p>}
       <form onSubmit={handleSubmit}>
+        <fieldset disabled={isSubmitting} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div>
-          <label htmlFor="labor-unit-price">人工単価（1人・1日／円・任意）</label>
+          <label htmlFor="labor-unit-price">原価計算用の人工単価（1人・1日／円・任意）</label>
           <input id="labor-unit-price" type="number" min="1" max="1000000" step="1" value={laborUnitPrice} onChange={(event) => setLaborUnitPrice(event.target.value)} placeholder="20000" />
         </div>
         <div>
@@ -99,8 +113,8 @@ export default function ProjectCreatePage({ addProject }: Props) {
           <input id="project-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="田中様邸 解体工事" />
         </div>
         <div>
-          <label>住所</label><br />
-          <input value={address} onChange={(event) => setAddress(event.target.value)} required />
+          <label htmlFor="project-address">住所</label><br />
+          <input id="project-address" value={address} onChange={(event) => setAddress(event.target.value)} required />
         </div>
         <div>
           <label>構造</label><br />
@@ -111,8 +125,8 @@ export default function ProjectCreatePage({ addProject }: Props) {
           <input type="number" min="0.01" step="any" value={areaTsubo} onChange={(event) => setAreaTsubo(event.target.value)} required />
         </div>
         <div>
-          <label>契約金額</label><br />
-          <input type="number" min="0" step="1" value={contractPrice} onChange={(event) => setContractPrice(event.target.value)} required />
+          <label>請負金額（税込）</label><br />
+          <input type="number" min="0" max="2147483647" step="1" value={contractPrice} onChange={(event) => setContractPrice(event.target.value)} required />
         </div>
         <div>
           <label>坪単価</label>
@@ -123,10 +137,16 @@ export default function ProjectCreatePage({ addProject }: Props) {
           <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} required />
         </div>
         <ScheduleFields startDate={startDate} plannedEndDate={plannedEndDate} completedDate={completedDate} onPlannedChange={setPlannedEndDate} onCompletedChange={setCompletedDate} />
+        <p className="accounting-note">{accountingNote}</p>
+        <p>{taxReviewNote}</p>
+        <label className="tax-check"><input type="checkbox" checked={taxBasisConfirmed} onChange={event => setTaxBasisConfirmed(event.target.checked)} required />税込基準の金額確認済み</label>
+
         {error && <p role="alert">{error}</p>}
         <button type="submit" disabled={isSubmitting}>
           {isSubmitting ? "登録中..." : "登録"}
         </button>
+        {calendarEntryId && <button type="button" disabled={isSubmitting} onClick={() => navigate("/projects/calendar")}>カレンダーに戻る</button>}
+        </fieldset>
       </form>
     </div>
   );

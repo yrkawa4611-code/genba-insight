@@ -1,3 +1,4 @@
+import { accountingNote } from "../profit";
 import DisposalCostDescription, { type DisposalSnapshot } from "../components/DisposalCostDescription";
 import LaborCostDescription from "../components/LaborCostDescription";
 import { useEffect, useState } from "react";
@@ -90,6 +91,7 @@ export default function CostListPage() {
         <button className="button button-secondary" type="button" onClick={() => navigate("/projects")}>← 現場一覧</button>
       </header>
 
+      <p>税込金額を基準に集計。支払額（税込）・受取額（税込）、人工は内部原価です。</p><p className="accounting-note">{accountingNote}</p>
       {!isLoading && !error && (
         <div className="cost-filters">
           <div className="cost-filter-chips" role="group" aria-label="カテゴリー絞り込み">
@@ -119,7 +121,7 @@ export default function CostListPage() {
       {!isLoading && !error && filteredCosts.length > 0 && (
         <section className="cost-list" aria-label="原価">
           <div className="cost-list-header" aria-hidden="true">
-            <span>発生日</span><span>現場</span><span>カテゴリー</span><span>金額</span><span>メモ</span><span />
+            <span>発生日</span><span>現場</span><span>カテゴリー</span><span>税込額／内部原価</span><span>メモ</span><span />
           </div>
           {filteredCosts.map((entry) => {
             const openProject = () => navigate(`/projects/${entry.project.id}`);
@@ -148,7 +150,7 @@ export default function CostListPage() {
                   <LaborCostDescription {...entry} />
               <DisposalCostDescription {...entry} />
                 </span>
-                <strong className={`cost-list-amount${sale ? " text-success" : ""}`} data-label="金額">{sale ? "+" : ""}{yen(entry.amount)}</strong>
+                <strong className={`cost-list-amount${sale ? " text-success" : ""}`} data-label={sale ? "受取額（税込）" : entry.category === "LABOR" ? "内部原価" : "支払額（税込）"}>{sale ? "+" : ""}{yen(entry.amount)}</strong>
                 <span className="cost-list-memo" data-label="メモ">{entry.memo || "—"}</span>
                 <span className="cost-list-arrow" aria-hidden="true">→</span>
               </article>
