@@ -1,0 +1,35 @@
+# Candidate only: creates billable resources if applied. Do not apply before approval.
+services:
+  - type: web
+    name: genba-insight-pilot
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    autoDeployTrigger: off
+    buildCommand: npm ci --include=dev && npm run generate --workspace apps/api && npm run build
+    preDeployCommand: npm run migrate:deploy --workspace apps/api
+    startCommand: npm run start:hosted --workspace apps/api
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: VITE_API_URL
+        value: /api
+      - key: UI_ORIGIN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: genba-insight-pilot-db
+          property: connectionString
+databases:
+  - name: genba-insight-pilot-db
+    plan: 0.1c-256mb
+    region: singapore
+    postgresMajorVersion: "16"
+    diskSizeGB: 1
+    storageAutoscalingEnabled: false
+    ipAllowList: []

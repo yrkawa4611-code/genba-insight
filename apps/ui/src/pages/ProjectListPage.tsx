@@ -1,9 +1,13 @@
+import { accountingNote, marginNote, missingCostNote, profitPresentation, summarizeProfit, type ProfitProject } from "../profit";
 import { useNavigate } from "react-router-dom";
-import { clearToken } from "../auth";
+import { useRef, useState } from "react";
 import TargetProfitMargin from "../components/TargetProfitMargin";
+import { japanToday, scheduleStatus, type Schedule } from "../schedule";
 
-type Project = { id: number; laborUnitPrice: number | null; hasAdditionalWork: boolean | null; targetProfitMargin: number | null; name: string | null; address: string; structure: string; areaTsubo: number; contractPrice: number; startDate: string; cost: number; saleIncome: number };
-type Props = { projects: Project[]; isLoading: boolean; error: string; onLogout: () => void };
+import { useIdentity } from "../identity";
+
+type Project = ProfitProject & Schedule & { id: number; laborUnitPrice: number | null; hasAdditionalWork: boolean | null; targetProfitMargin: number | null; name: string | null; address: string; structure: string; areaTsubo: number; contractPrice: number; startDate: string; cost: number; saleIncome: number };
+type Props = { projects: Project[]; isLoading: boolean; error: string; onLogout: () => Promise<void> };
 
 const yen = (value: number) => `\u00a5${value.toLocaleString("ja-JP")}`;
 const date = (value: string) => {
@@ -15,31 +19,44 @@ const date = (value: string) => {
 
 export default function ProjectListPage({ projects, isLoading, error, onLogout }: Props) {
   const navigate = useNavigate();
-  const logout = () => { clearToken(); onLogout(); navigate("/", { replace: true }); };
-  const summary = projects.reduce((totals, project) => {
-    const profit = project.contractPrice + project.saleIncome - project.cost;
-    return {
-      contractPrice: totals.contractPrice + project.contractPrice,
-      cost: totals.cost + project.cost,
-      profit: totals.profit + profit,
-      lossCount: totals.lossCount + (profit < 0 ? 1 : 0),
-    };
-  }, { contractPrice: 0, cost: 0, profit: 0, lossCount: 0 });
-  const overallMargin = summary.contractPrice > 0
-    ? summary.profit / summary.contractPrice * 100
-    : null;
+  const identity = useIdentity();
+  const loggingOut = useRef(false);
+  const [logoutError, setLogoutError] = useState("");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const today = japanToday();
+  const normalizedQuery = query.trim().normalize("NFKC").toLocaleLowerCase("ja-JP");
+  const filteredProjects = projects.filter(project => {
+    const matchesQuery = `${project.name ?? ""}\n${project.address}`.normalize("NFKC").toLocaleLowerCase("ja-JP").includes(normalizedQuery);
+    const tone = scheduleStatus(project, today).tone;
+    const matchesStatus = statusFilter === "all" || statusFilter === tone || (statusFilter === "active" && tone === "overdue");
+    return matchesQuery && matchesStatus;
+  });
+  const logout = async () => {
+    if (loggingOut.current) return;
+    loggingOut.current = true;
+    setLogoutError("");
+    try { await onLogout(); navigate("/", { replace: true }); }
+    catch { setLogoutError("ログアウトできませんでした。通信を確認して、もう一度お試しください。"); }
+    finally { loggingOut.current = false; }
+  };
+  const summary = summarizeProfit(projects);
+  const overallMargin = summary.contractPrice > 0 ? summary.difference / summary.contractPrice * 100 : null;
 
   return (
     <main className="project-page project-list-page">
+      {logoutError && <p role="alert">{logoutError}</p>}
       <header className="page-header">
         <div>
           <p className="eyebrow">PROJECTS</p>
           <h1>現場一覧</h1>
-          <p className="page-description">現場ごとの契約・原価・粗利を確認できます</p>
+          <p className="page-description">現場ごとの請負金額・登録済み原価・採算状態を確認できます</p>
         </div>
-        <div className="header-actions">
+        <p>{identity?.user.displayName}（{identity?.user.loginId}）</p><div className="header-actions">
+          {identity?.user.role === "ADMIN" && <><button className="button button-secondary" onClick={() => navigate("/account/users")}>社員管理</button><button className="button button-secondary" onClick={() => navigate("/account/history")}>変更履歴</button></>}
           <button className="button button-secondary" type="button" onClick={() => navigate("/projects/calendar")}>カレンダー</button>
           <button className="button button-secondary" type="button" onClick={logout}>ログアウト</button>
+          <button className="button button-secondary" type="button" onClick={() => navigate("/account/password")}>パスワード変更</button>
           <button className="button button-secondary" type="button" onClick={() => navigate("/costs")}>原価一覧</button>
           <button className="button button-primary" type="button" onClick={() => navigate("/projects/create")}>＋ 現場登録</button>
         </div>
@@ -56,14 +73,20 @@ export default function ProjectListPage({ projects, isLoading, error, onLogout }
             </div>
             <span className="summary-period">登録済み現場の合計</span>
           </div>
+          <p>税込金額を基準に集計</p>
           <div className="summary-grid">
-            <div className="summary-item"><span>請負金額合計</span><strong>{yen(summary.contractPrice)}</strong></div>
-            <div className="summary-item"><span>工事原価合計</span><strong>{yen(summary.cost)}</strong></div>
-            <div className="summary-item"><span>粗利合計</span><strong className={summary.profit < 0 ? "text-danger" : "text-success"}>{yen(summary.profit)}</strong></div>
-            <div className="summary-item"><span>全体粗利率</span><strong className={summary.profit < 0 ? "text-danger" : "text-success"}>{overallMargin === null ? "—" : `${Math.floor(overallMargin)}%`}</strong></div>
+            <div className="summary-item"><span>請負金額合計（税込）</span><strong>{yen(summary.contractPrice)}</strong></div>
+            <div className="summary-item"><span>登録済み原価合計</span><strong>{yen(summary.cost)}</strong></div>
+            <div className="summary-item"><span>現時点の差額合計（未確定を含む）</span><strong>{yen(summary.difference)}</strong></div>
+            <div className="summary-item"><span>全体差額率（参考）</span><strong>{overallMargin === null ? "—" : `${Math.floor(overallMargin)}%`}</strong></div>
+            <div className="summary-item"><span>確定粗利合計（確定済みのみ・{summary.finalizedCount}件）</span><strong>{yen(summary.confirmedProfit)}</strong></div>
+            <div className="summary-item"><span>金属売却収入合計（税込）</span><strong>{yen(summary.saleIncome)}</strong></div>
             <div className="summary-item summary-count"><span>現場数</span><strong>{projects.length.toLocaleString("ja-JP")}<small>件</small></strong></div>
-            <div className={`summary-item summary-count${summary.lossCount > 0 ? " summary-alert" : ""}`}><span>赤字現場数</span><strong>{summary.lossCount.toLocaleString("ja-JP")}<small>件</small></strong></div>
+            <div className={`summary-item summary-count${summary.lossCount > 0 ? " summary-alert" : ""}`}><span>赤字現場数（確定済みのみ）</span><strong>{summary.lossCount.toLocaleString("ja-JP")}<small>件</small></strong></div>
           </div>
+          {summary.finalizedCount < projects.length && <p>{missingCostNote}（未確定の現場）。</p>}
+          {summary.unconfirmedCount > 0 && <p className="tax-warning" role="status">税込基準未確認の現場が{summary.unconfirmedCount}件含まれます。既存金額は変換していません。集計は参考値です。</p>}
+          <p className="accounting-note">{accountingNote}</p><p className="accounting-note">{marginNote}</p>
         </section>
       )}
       {!isLoading && !error && projects.length === 0 && (
@@ -74,37 +97,56 @@ export default function ProjectListPage({ projects, isLoading, error, onLogout }
         </div>
       )}
 
-      {!isLoading && !error && projects.length > 0 && <section className="project-grid" aria-label="現場">
-        {projects.map((project) => {
-          const profit = project.contractPrice + project.saleIncome - project.cost;
-          const margin = project.contractPrice > 0 ? profit / project.contractPrice * 100 : null;
+      {!isLoading && !error && projects.length > 0 && <>
+        <section className="project-card" aria-label="現場の検索・絞り込み">
+          <label htmlFor="project-search">現場名・住所で検索</label>
+          <input id="project-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="現場名・住所を入力" />
+          <label htmlFor="project-status-filter">日程の状態</label>
+          <select id="project-status-filter" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <option value="all">すべて</option>
+            <option value="upcoming">着工前</option>
+            <option value="active">施工中（予定超過を含む）</option>
+            <option value="overdue">予定超過</option>
+            <option value="completed">完工済み</option>
+          </select>
+          <button type="button" className="button button-secondary" onClick={() => { setQuery(""); setStatusFilter("all"); }}>絞り込みを解除</button>
+          <p role="status">{projects.length}件中 {filteredProjects.length}件を表示。上の採算集計は会社全体です。</p>
+        </section>
+        {filteredProjects.length === 0 && <p>条件に一致する現場はありません。検索条件を変更してください。</p>}
+        <section className="project-grid" aria-label="現場">
+        {filteredProjects.map((project) => {
+          const presentation = profitPresentation(project);
+          const profit = presentation.amount;
+          const margin = presentation.margin;
           const loss = profit < 0;
           const open = () => navigate(`/projects/${project.id}`);
           return (
-            <article key={project.id} className={`project-card project-summary-card${loss ? " is-loss" : ""}`}
+            <article key={project.id} className={`project-card project-summary-card${loss && presentation.finalized ? " is-loss" : ""}`}
               tabIndex={0} role="link" onClick={open} onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
               }}>
               <div className="project-card-header">
                 <div><p className="project-meta">{project.structure} ・ {project.areaTsubo.toLocaleString("ja-JP")}坪</p><h2>{project.name || project.address}</h2>{project.name && <p className="project-address">{project.address}</p>}</div>
-                <span className={`status-badge ${loss ? "status-loss" : profit > 0 ? "status-profit" : "status-neutral"}`}>
-                  <span className="status-dot" />{loss ? "赤字" : profit > 0 ? "黒字" : "未算出"}
-                </span>
+                {presentation.badge && <span className={`status-badge ${loss ? "status-loss" : profit > 0 ? "status-profit" : "status-neutral"}`}><span className="status-dot" />{presentation.badge}</span>}
               </div>
               <span className="additional-work-badge">付帯工事：{project.hasAdditionalWork == null ? "未設定" : project.hasAdditionalWork ? "あり" : "なし"}</span>
               <p className="project-date">開始日 {date(project.startDate)}</p>
+              <p>{scheduleStatus(project, today).label}</p>
               <div className="project-financials">
-                <div className="financial-item"><span>請負金額</span><strong>{yen(project.contractPrice)}</strong></div>
-                <div className="financial-item"><span>現在原価</span><strong>{yen(project.cost)}</strong></div>
-                <div className="financial-item"><span>粗利</span><strong className={loss ? "text-danger" : "text-success"}>{yen(profit)}</strong></div>
-                <div className="financial-item"><span>粗利率</span><strong className={loss ? "text-danger" : ""}>{margin === null ? "—" : `${Math.floor(margin)}%`}</strong></div>
+                <div className="financial-item"><span>請負金額（税込）</span><strong>{yen(project.contractPrice)}</strong></div>
+                <div className="financial-item"><span>登録済み原価</span><strong>{yen(project.cost)}</strong></div>
+                <div className="financial-item"><span>{presentation.label}</span><strong className={loss ? "text-danger" : presentation.finalized ? "text-success" : ""}>{yen(profit)}</strong></div>
+                <div className="financial-item"><span>{presentation.rateLabel}</span><strong className={loss ? "text-danger" : ""}>{margin === null ? "—" : `${Math.floor(margin)}%`}</strong></div>
               </div>
-              <TargetProfitMargin current={margin} target={project.targetProfitMargin} />
+              <p className="accounting-note">{!presentation.finalized && missingCostNote}</p>
+              {presentation.warning && <p className="text-danger">{presentation.warning}</p>}
+              {!project.taxBasisConfirmed && <p className="tax-warning">税込基準の金額が未確認です</p>}
+              <TargetProfitMargin label={presentation.rateLabel} current={margin} target={project.targetProfitMargin} />
               <div className="project-card-footer"><span>詳細を見る</span><span className="arrow-icon">→</span></div>
             </article>
           );
         })}
-      </section>}
+      </section></>}
     </main>
   );
 }

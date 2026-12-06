@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "react-router-dom": "^7.18.0"
+    "react-router-dom": "^7.18.7"
   },
   "name": "genba-insight",
   "private": true,
@@ -11,9 +11,14 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "lint": "turbo run lint"
+    "lint": "turbo run lint",
+    "test": "node --import tsx --test apps/api/src/disposal.test.ts tests/*.test.mts && npm run check:admin --workspace apps/api && npm run test --workspace apps/ui"
   },
   "devDependencies": {
-    "turbo": "^2.10.9"
+    "turbo": "^2.10.9",
+    "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "effect": "3.22.1"
   }
 }

@@ -1,6 +1,9 @@
+import { accountingNote, taxReviewNote } from "../profit";
+import { useUnsavedChanges } from "../components/UnsavedChanges";
+import { apiUrl, authFetch } from "../auth";
 import ScheduleFields from "../components/ScheduleFields";
 import { japanToday, dateKey } from "../schedule";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   useNavigate,
   useParams,
@@ -15,6 +18,8 @@ type Project = {
   structure: string;
   areaTsubo: number;
   contractPrice: number;
+  taxBasisConfirmed: boolean;
+  profitFinalizedAt: string | null;
   startDate: string;
   plannedEndDate: string | null;
   completedDate: string | null;
@@ -24,11 +29,10 @@ type Project = {
 
 type UpdateProjectInput = Omit<
   Project,
-  "id" | "cost"
+  "id" | "cost" | "profitFinalizedAt"
 >;
 
 type Props = {
-  projects: Project[];
   updateProject: (
     id: number,
     project: UpdateProjectInput,
@@ -40,30 +44,33 @@ const toDateInputValue = (value: string) =>
     timeZone: "Asia/Tokyo",
   }).format(new Date(value));
 
-export default function ProjectEditPage({
-  projects,
-  updateProject,
-}: Props) {
+export default function ProjectEditPage({ updateProject }: Props) {
   const { id } = useParams();
+  // Mount a fresh loader per project; parent list refreshes never reset the draft.
+  return <ProjectEditLoader key={id} id={Number(id)} updateProject={updateProject} />;
+}
 
-  const project = projects.find(
-    (item) => item.id === Number(id),
-  );
-
-  if (!project) {
-    return (
-      <div className="project-page">
-        現場を読み込み中です...
-      </div>
-    );
-  }
-
-  return (
-    <ProjectEditForm
-      project={project}
-      updateProject={updateProject}
-    />
-  );
+function ProjectEditLoader({ id, updateProject }: { id: number } & Props) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await authFetch(apiUrl + "/projects/" + id);
+        if (!response.ok) throw new Error("現場の取得に失敗しました。");
+        const latest: Project = await response.json();
+        if (!cancelled) setProject(latest);
+      } catch (error) {
+        if (!cancelled) setError(error instanceof Error ? error.message : "通信エラーが発生しました。");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [id]);
+  if (error) return <div className="project-page" role="alert">{error}</div>;
+  if (!project) return <div className="project-page">現場を読み込み中です...</div>;
+  if (project.profitFinalizedAt) return <div className="project-page"><p>採算確定済みのため編集できません。現場詳細で確定を解除してください。</p><a href={`/projects/${id}`}>現場詳細を開く</a></div>;
+  return <ProjectEditForm project={project} updateProject={updateProject} />;
 }
 
 type FormProps = {
@@ -94,6 +101,7 @@ function ProjectEditForm({
     project.areaTsubo.toString(),
   );
 
+  const [taxBasisConfirmed, setTaxBasisConfirmed] = useState(project.taxBasisConfirmed);
   const [contractPrice, setContractPrice] =
     useState(project.contractPrice.toString());
 
@@ -112,6 +120,7 @@ function ProjectEditForm({
     Number(areaTsubo) > 0
       ? Number(contractPrice) / Number(areaTsubo)
       : 0;
+  const unsaved = useUnsavedChanges([additionalWork, laborUnitPrice, name, targetProfitMargin, address, structure, areaTsubo, taxBasisConfirmed, contractPrice, startDate, plannedEndDate, completedDate]);
 
   const handleSubmit = async (
     event: React.FormEvent,
@@ -134,11 +143,13 @@ function ProjectEditForm({
         structure,
         areaTsubo: Number(areaTsubo),
         contractPrice: Number(contractPrice),
+        taxBasisConfirmed,
         startDate,
         plannedEndDate: plannedEndDate || null,
         completedDate: completedDate || null,
       });
 
+      unsaved.reset();
       navigate(`/projects/${project.id}`);
     } catch (requestError) {
       setError(
@@ -153,14 +164,16 @@ function ProjectEditForm({
 
   return (
     <div className="project-page">
+      {unsaved.confirmation}
       <h1>現場編集</h1>
 
       <form
         className="project-card"
         onSubmit={handleSubmit}
       >
+        <fieldset disabled={isSubmitting} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div>
-          <label htmlFor="labor-unit-price">人工単価（1人・1日／円・任意）</label>
+          <label htmlFor="labor-unit-price">原価計算用の人工単価（1人・1日／円・任意）</label>
           <input id="labor-unit-price" type="number" min="1" max="1000000" step="1" value={laborUnitPrice} onChange={(event) => setLaborUnitPrice(event.target.value)} placeholder="20000" />
         </div>
         <div>
@@ -180,9 +193,10 @@ function ProjectEditForm({
           <input id="project-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="田中様邸 解体工事" />
         </div>
         <div>
-          <label>住所</label>
+          <label htmlFor="project-address">住所</label>
 
           <input
+            id="project-address"
             value={address}
             onChange={(event) =>
               setAddress(event.target.value)
@@ -219,11 +233,13 @@ function ProjectEditForm({
         </div>
 
         <div>
-          <label>請負金額</label>
+          <label htmlFor="project-contract-price">請負金額（税込）</label>
 
           <input
+            id="project-contract-price"
             type="number"
             min="0"
+            max="2147483647"
             step="1"
             value={contractPrice}
             onChange={(event) =>
@@ -255,6 +271,10 @@ function ProjectEditForm({
         </div>
 
         <ScheduleFields startDate={startDate} plannedEndDate={plannedEndDate} completedDate={completedDate} onPlannedChange={setPlannedEndDate} onCompletedChange={setCompletedDate} />
+        <p className="accounting-note">{accountingNote}</p>
+        <p>{taxReviewNote}</p>
+        <label className="tax-check"><input type="checkbox" checked={taxBasisConfirmed} onChange={event => setTaxBasisConfirmed(event.target.checked)}  />税込基準の金額確認済み</label>
+        {!taxBasisConfirmed && <p role="status">金額基準が未確認です。採算確定前に確認してください。</p>}
         {error && <p role="alert">{error}</p>}
 
         <button
@@ -263,6 +283,7 @@ function ProjectEditForm({
         >
           {isSubmitting ? "更新中..." : "更新"}
         </button>
+        </fieldset>
       </form>
     </div>
   );

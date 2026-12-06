@@ -1,6 +1,6 @@
-type Props = { current: number | null; target: number | null; showDifference?: boolean };
+type Props = { current: number | null; target: number | null; showDifference?: boolean; label?: string };
 
-export default function TargetProfitMargin({ current, target, showDifference = false }: Props) {
+export default function TargetProfitMargin({ current, target, showDifference = false, label = "現在粗利率" }: Props) {
   const value = current === null ? null : Math.floor(current);
   const difference = value !== null && target !== null ? value - target : null;
   const status = value === null ? "判定不可" : target === null ? "目標未設定" : difference === 0 ? "目標を達成しています" : difference! > 0 ? `目標を${difference}%上回っています` : `目標${target}%を${-difference!}%下回っています`;
@@ -10,8 +10,8 @@ export default function TargetProfitMargin({ current, target, showDifference = f
 
   return (
     <div className={`target-margin target-margin-${tone}${showDifference ? " target-margin-detail" : ""}`}>
-      <div className="profit-gauge-heading"><span>現在粗利率 {value === null ? "—" : `${value}%`}</span><span>{status}</span></div>
-      <div className="profit-gauge" role="img" aria-label={`粗利率：現在 ${value === null ? "算出不可" : `${value}%`}、${target === null ? "目標未設定" : `目標 ${target}%`}、${status}`}>
+      <div className="profit-gauge-heading"><span>{label} {value === null ? "—" : `${value}%`}</span><span>{status}</span></div>
+      <div className="profit-gauge" role="img" aria-label={`${label}：現在 ${value === null ? "算出不可" : `${value}%`}、${target === null ? "目標未設定" : `目標 ${target}%`}、${status}`}>
         <div className="profit-gauge-labels" aria-hidden="true">
           {target !== null && <span className="profit-gauge-target-label" style={{ left: `${targetPosition}%`, transform: `translateX(-${targetPosition}%)` }}>目標 {target}%</span>}
         </div>

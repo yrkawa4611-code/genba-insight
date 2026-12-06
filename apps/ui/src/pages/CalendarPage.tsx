@@ -25,7 +25,10 @@ export default function CalendarPage() {
   }, []);
   const load = async () => {
     try { applyData(await fetchData()); }
-    catch { setError("予定は保存しましたが、一覧を再取得できませんでした。画面を再読み込みしてください。"); }
+    catch (error) {
+      setError("日程の一覧を取得できませんでした。再取得してください。");
+      throw error;
+    }
   };
   useEffect(() => {
     let active = true;
@@ -38,12 +41,12 @@ export default function CalendarPage() {
   const projects: CalendarItem[] = [
     ...entries.map(entry => {
       const project = registeredProjects.find(project => project.id === entry.projectId);
-      return { id: entry.id, entryId: entry.id, projectId: project?.id ?? null, name: entry.title, address: "", recorderName: entry.recorderName, memo: entry.memo, startDate: project?.startDate || entry.startDate, plannedEndDate: project ? project.plannedEndDate : entry.plannedEndDate, completedDate: project?.completedDate || null };
+      return { id: entry.id, entryId: entry.id, projectId: project?.id ?? null, name: entry.title, address: "", recorderName: entry.recorderName, memo: entry.memo, startDate: project?.startDate || entry.startDate, plannedEndDate: project ? project.plannedEndDate : entry.plannedEndDate, completedDate: project?.completedDate || null, profitFinalizedAt: project?.profitFinalizedAt || null };
     }),
     ...registeredProjects.filter(project => !linkedIds.has(project.id)).map(project => ({ ...project, id: -project.id, projectId: project.id, recorderName: null, memo: null })),
   ];
   const add = (date: string) => setDraft({ title: "", recorderName: "", startDate: date, plannedEndDate: null, projectId: null, memo: null });
-  const edit = (project: CalendarItem) => setDraft({ id: project.entryId, title: project.name || project.address, recorderName: project.recorderName || "", startDate: project.startDate, plannedEndDate: project.plannedEndDate, projectId: project.projectId, memo: project.memo });
+  const edit = (project: CalendarItem) => setDraft({ id: project.entryId, title: project.name || project.address, recorderName: project.recorderName || "", startDate: project.startDate, plannedEndDate: project.plannedEndDate, projectId: project.projectId, memo: project.memo, profitFinalizedAt: project.profitFinalizedAt });
   const registration = (project: CalendarItem) => project.projectId ? "現場登録済み" : "現場未登録";
   const today = japanToday();
   const [month, setMonth] = useState(() => today.slice(0, 7));
@@ -58,13 +61,13 @@ export default function CalendarPage() {
 
   return <main className="project-page calendar-page">
     <header className="page-header"><div><p className="eyebrow">CALENDAR</p><h1>現場カレンダー</h1><p className="page-description">日付から予定を追加できます。帯を押すと予定を編集できます。</p></div>
-      <div className="header-actions"><button className="button button-primary" onClick={() => add(today)}>＋ 予定を追加</button><Link className="button button-secondary" to="/projects">現場一覧</Link><Link className="button button-primary" to="/projects/create">＋ 現場登録</Link></div>
+      <div className="header-actions"><button className="button button-primary" onClick={() => add(today)}>＋ 予定を追加</button><Link className="button button-secondary" to="/projects">現場一覧</Link></div>
     </header>
     <div className="calendar-toolbar"><h2 aria-live="polite">{year}年{monthNumber}月</h2><div className="header-actions"><button className="button button-secondary" onClick={() => moveMonth(-1)}>前月</button><button className="button button-secondary" onClick={() => setMonth(today.slice(0, 7))}>今月</button><button className="button button-secondary" onClick={() => moveMonth(1)}>翌月</button></div></div>
     <div className="calendar-legend">着工前 ／ 施工中 ／ 完工済み ／ <span className="text-danger">予定超過</span></div>
-    {draft && <CalendarEntryEditor draft={draft} projects={registeredProjects.filter(project => !entries.some(entry => entry.projectId === project.id && entry.id !== draft.id))} onClose={() => setDraft(null)} onSaved={load} />}
+    {draft && <CalendarEntryEditor draft={draft} onClose={() => setDraft(null)} onSaved={load} />}
     {isLoading && <div className="state-panel" role="status">日程を読み込み中です...</div>}
-    {error && <div className="state-panel state-panel-error" role="alert">{error}</div>}
+    {error && <div className="state-panel state-panel-error" role="alert">{error}<button type="button" className="button button-secondary" onClick={() => { void load().catch(() => {}); }}>一覧を再取得</button></div>}
     {!isLoading && !error && <>
       <div className="calendar-scroll"><section className="calendar-grid" aria-label={`${year}年${monthNumber}月の現場日程`}>
         <div className="calendar-weekdays">{["日", "月", "火", "水", "木", "金", "土"].map(day => <div key={day}>{day}</div>)}</div>

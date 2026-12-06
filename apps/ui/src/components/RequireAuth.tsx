@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
-import { getToken } from "../auth";
+import { hasSession } from "../auth";
 
 type Props = {
   children: ReactNode;
 };
 
 export default function RequireAuth({ children }: Props) {
-  if (!getToken()) {
+  if (!hasSession()) {
     return <Navigate to="/" replace />;
   }
 

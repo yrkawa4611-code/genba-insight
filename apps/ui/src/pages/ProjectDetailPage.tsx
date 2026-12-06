@@ -1,8 +1,12 @@
+import { useIsAdmin } from "../identity";
+import { useUnsavedChanges } from "../components/UnsavedChanges";
+import { accountingNote, marginNote, missingCostNote, profitPresentation, taxReviewNote } from "../profit";
+import { isLegacyDisposal } from "../disposal";
 import DisposalCostDescription, { type DisposalSnapshot } from "../components/DisposalCostDescription";
 import LaborCostDescription from "../components/LaborCostDescription";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { dateKey, scheduleStatus } from "../schedule";
+import { dateKey, japanToday, scheduleStatus } from "../schedule";
 import TargetProfitMargin from "../components/TargetProfitMargin";
 import { apiUrl, authFetch } from "../auth";
 import { categoryLabels, isMetalSale, normalizeCostDetail, type CostCategory } from "../costCategories";
@@ -25,6 +29,8 @@ type Project = {
   plannedEndDate: string | null;
   originalPlannedEndDate?: string | null;
   completedDate: string | null;
+  profitFinalizedAt: string | null;
+  taxBasisConfirmed: boolean;
   laborUnitPrice: number | null;
   hasAdditionalWork: boolean | null; targetProfitMargin: number | null;
   name: string | null;
@@ -90,6 +96,7 @@ export default function ProjectDetailPage({
 }: Props) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const isAdmin = useIsAdmin();
   const projectId = Number(id);
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
@@ -104,6 +111,7 @@ export default function ProjectDetailPage({
   const [category, setCategory] = useState<CostCategory>("DISPOSAL");
 
   const [detail, setDetail] = useState("");
+  const [preserveLegacyDisposal, setPreserveLegacyDisposal] = useState(true);
 
   const [amount, setAmount] = useState("");
   const [laborCount, setLaborCount] = useState("");
@@ -113,7 +121,7 @@ export default function ProjectDetailPage({
   const [disposalTaxRate, setDisposalTaxRate] = useState("10");
 
   const [occurredAt, setOccurredAt] = useState(
-    new Date().toISOString().slice(0, 10),
+    japanToday(),
   );
 
   const [memo, setMemo] = useState("");
@@ -130,6 +138,15 @@ export default function ProjectDetailPage({
   const [deletingCostId, setDeletingCostId] = useState<number | null>(null);
 
   const [costActionError, setCostActionError] = useState("");
+  const actionBusy = useRef(false);
+  const [financialBusy, setFinancialBusy] = useState(false);
+  const [financialError, setFinancialError] = useState("");
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const locked = Boolean(project?.profitFinalizedAt);
+  const mutationBusy = financialBusy || isSubmitting || isDeleting || deletingCostId !== null || isRefreshing || Boolean(refreshError);
+
 
   const fetchProject = useCallback(async () => {
     if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -148,6 +165,25 @@ export default function ProjectDetailPage({
 
     return (await response.json()) as ProjectDetail;
   }, [projectId]);
+
+  const refreshProjectAfterMutation = async (successMessage: string) => {
+    try {
+      const latest = await fetchProject();
+      setProject(latest);
+      updateProjectCost(latest.id, latest.cost, latest.saleIncome);
+      setRefreshError("");
+    } catch {
+      setRefreshError(`${successMessage}。最新の現場情報を取得できませんでした。再入力せず「現場情報を再取得」を押してください。`);
+    }
+  };
+
+  const retryProjectRefresh = async () => {
+    if (actionBusy.current) return;
+    actionBusy.current = true;
+    setIsRefreshing(true);
+    try { await refreshProjectAfterMutation("変更は反映済みです"); }
+    finally { actionBusy.current = false; setIsRefreshing(false); }
+  };
 
   useEffect(() => {
     let isCancelled = false;
@@ -188,7 +224,8 @@ export default function ProjectDetailPage({
   const editingEntry = project?.costs.find((entry) => entry.id === editingCostId);
   const legacyLabor = category === "LABOR" && editingEntry?.category === "LABOR" && editingEntry.laborUnitPrice === null && editingEntry.laborCount === null;
   const disposal = category === "DISPOSAL" && detail !== "金属";
-  const legacyDisposal = disposal && editingEntry?.category === "DISPOSAL" && editingEntry.detail !== "金属" && editingEntry.disposalQuantity === null && editingEntry.disposalUnit === null && editingEntry.disposalUnitPrice === null && editingEntry.disposalTaxRate === null;
+  const legacyDisposal = preserveLegacyDisposal && disposal && editingEntry !== undefined && isLegacyDisposal(editingEntry);
+  const unsaved = useUnsavedChanges([category, detail, amount, laborCount, disposalQuantity, disposalUnit, disposalUnitPrice, disposalTaxRate, occurredAt, memo, legacyDisposal]);
   const calculatedDisposal = disposal && !legacyDisposal;
   const quantityValue = Number(disposalQuantity);
   const priceValue = Number(disposalUnitPrice);
@@ -202,6 +239,8 @@ export default function ProjectDetailPage({
 
   const handleCostSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (actionBusy.current || refreshError || locked) return;
+    actionBusy.current = true;
     setSubmitError("");
     setIsSubmitting(true);
 
@@ -230,40 +269,32 @@ export default function ProjectDetailPage({
 
       if (!response.ok) {
         throw new Error(
-          isEditing
-            ? "工事原価の更新に失敗しました。"
-            : "工事原価の登録に失敗しました。",
+          (await response.json()).message || (isEditing ? "工事原価の更新に失敗しました。" : "工事原価の登録に失敗しました。"),
         );
       }
 
-      setEditingCostId(null);
-      setCategory("DISPOSAL");
-      setDetail("");
-      setAmount("");
-      setLaborCount("");
-      setDisposalQuantity("");
-      setDisposalUnit("㎥");
-      setDisposalUnitPrice("");
-      setDisposalTaxRate("10");
-      setOccurredAt(new Date().toISOString().slice(0, 10));
-      setMemo("");
+      cancelCostEdit();
 
-      const updatedProject = await fetchProject();
-
-      setProject(updatedProject);
-
-      updateProjectCost(updatedProject.id, updatedProject.cost, updatedProject.saleIncome);
+      await refreshProjectAfterMutation(isEditing ? "原価は更新済みです" : "原価は登録済みです");
     } catch (error) {
       setSubmitError(
         error instanceof Error ? error.message : "通信エラーが発生しました。",
       );
     } finally {
       setIsSubmitting(false);
+      actionBusy.current = false;
     }
   };
 
   const startCostEdit = (entry: CostEntry) => {
+    if (actionBusy.current || refreshError || locked) return;
+    unsaved.confirmDiscard(() => loadCostEdit(entry));
+  };
+
+  const loadCostEdit = (entry: CostEntry) => {
+    unsaved.reset([entry.category, normalizeCostDetail(entry.category, entry.detail) ?? "", entry.amount.toString(), entry.laborCount?.toString() ?? "", entry.disposalQuantity?.toString() ?? "", entry.disposalUnit ?? "㎥", entry.disposalUnitPrice?.toString() ?? "", entry.disposalTaxRate?.toString() ?? "10", entry.occurredAt.slice(0, 10), entry.memo ?? "", isLegacyDisposal(entry)]);
     setEditingCostId(entry.id);
+    setPreserveLegacyDisposal(true);
     setCategory(entry.category);
     setDetail(normalizeCostDetail(entry.category, entry.detail) ?? "");
     setAmount(entry.amount.toString());
@@ -278,6 +309,9 @@ export default function ProjectDetailPage({
   };
 
   const cancelCostEdit = () => {
+    const today = japanToday();
+    unsaved.reset(["DISPOSAL", "", "", "", "", "㎥", "", "10", today, "", false]);
+    setPreserveLegacyDisposal(true);
     setEditingCostId(null);
     setCategory("DISPOSAL");
     setDetail("");
@@ -287,16 +321,18 @@ export default function ProjectDetailPage({
     setDisposalUnit("㎥");
     setDisposalUnitPrice("");
     setDisposalTaxRate("10");
-    setOccurredAt(new Date().toISOString().slice(0, 10));
+    setOccurredAt(today);
     setMemo("");
     setSubmitError("");
   };
 
   const handleCostDelete = async (costId: number) => {
+    if (actionBusy.current || refreshError || locked) return;
     if (!window.confirm("この工事原価を削除しますか？")) {
       return;
     }
 
+    actionBusy.current = true;
     setCostActionError("");
     setDeletingCostId(costId);
 
@@ -309,33 +345,34 @@ export default function ProjectDetailPage({
       );
 
       if (!response.ok) {
-        throw new Error("工事原価の削除に失敗しました。");
+        throw new Error((await response.json()).message || "工事原価の削除に失敗しました。");
       }
 
-      const updatedProject = await fetchProject();
-
-      setProject(updatedProject);
-
-      updateProjectCost(updatedProject.id, updatedProject.cost, updatedProject.saleIncome);
+      if (editingCostId === costId) cancelCostEdit();
+      await refreshProjectAfterMutation("原価は削除済みです");
     } catch (error) {
       setCostActionError(
         error instanceof Error ? error.message : "通信エラーが発生しました。",
       );
     } finally {
       setDeletingCostId(null);
+      actionBusy.current = false;
     }
   };
 
   const handleDelete = async () => {
+    if (actionBusy.current || refreshError || locked) return;
     if (!window.confirm("本当に削除しますか？")) {
       return;
     }
 
+    actionBusy.current = true;
     setDeleteError("");
     setIsDeleting(true);
 
     try {
       await deleteProject(projectId);
+      unsaved.reset();
       navigate("/projects");
     } catch (error) {
       setDeleteError(
@@ -343,6 +380,40 @@ export default function ProjectDetailPage({
       );
     } finally {
       setIsDeleting(false);
+      actionBusy.current = false;
+    }
+  };
+
+  const changeFinancialState = async (action: "finalize" | "reopen" | "tax-basis", confirmed = true) => {
+    if (action === "finalize") {
+      unsaved.confirmDiscard(() => { void performFinancialState(action, confirmed); });
+      return;
+    }
+    await performFinancialState(action, confirmed);
+  };
+
+  const performFinancialState = async (action: "finalize" | "reopen" | "tax-basis", confirmed: boolean) => {
+    if (actionBusy.current || refreshError) return;
+    actionBusy.current = true;
+    setFinancialBusy(true);
+    setFinancialError("");
+    try {
+      const response = await authFetch(`${apiUrl}/projects/${projectId}/${action}`, {
+        method: action === "tax-basis" ? "PUT" : "POST",
+        ...(action === "tax-basis" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taxBasisConfirmed: confirmed }) } : {}),
+      });
+      if (!response.ok) throw new Error((await response.json()).message || "採算状態を更新できませんでした。");
+      // Reflect committed status immediately, even if refreshing costs fails afterwards.
+      const saved = await response.json() as Project;
+      setProject(current => current ? { ...current, profitFinalizedAt: saved.profitFinalizedAt, taxBasisConfirmed: saved.taxBasisConfirmed } : current);
+      if (saved.profitFinalizedAt) cancelCostEdit();
+      setReviewAcknowledged(false);
+      await refreshProjectAfterMutation("採算状態は更新済みです");
+    } catch (error) {
+      setFinancialError(error instanceof Error ? error.message : "通信に失敗しました。");
+    } finally {
+      actionBusy.current = false;
+      setFinancialBusy(false);
     }
   };
 
@@ -363,7 +434,8 @@ export default function ProjectDetailPage({
     );
   }
 
-  const profit = project.contractPrice + project.saleIncome - project.cost;
+  const presentation = profitPresentation(project);
+  const profit = presentation.amount;
   const profitMargin =
     project.contractPrice > 0
       ? (profit / project.contractPrice) * 100
@@ -430,20 +502,22 @@ export default function ProjectDetailPage({
 
   return (
     <main className="project-page project-detail-page">
+      {unsaved.confirmation}
       <header className="detail-header">
         <button className="back-button" type="button" onClick={() => navigate("/projects")}>
           <span aria-hidden="true">←</span> 現場一覧
         </button>
         <div className="detail-actions">
           <button className="button button-secondary" type="button" onClick={() => navigate("/projects/calendar")}>カレンダー</button>
-          <button className="button button-secondary" type="button" onClick={() => navigate(`/projects/${project.id}/edit`)}>編集</button>
-          <button className="button button-danger" type="button" onClick={() => void handleDelete()} disabled={isDeleting}>
+          <button className="button button-secondary" type="button" disabled={locked || mutationBusy} onClick={() => navigate(`/projects/${project.id}/edit`)}>編集</button>
+          {isAdmin && <button className="button button-danger" type="button" onClick={() => void handleDelete()} disabled={locked || mutationBusy}>
             {isDeleting ? "削除中..." : "削除"}
-          </button>
+          </button>}
         </div>
       </header>
 
       {deleteError && <p role="alert">{deleteError}</p>}
+      {refreshError && <div role="alert"><p>{refreshError}</p><button type="button" className="button button-secondary" disabled={isRefreshing} onClick={() => void retryProjectRefresh()}>{isRefreshing ? "取得中…" : "現場情報を再取得"}</button></div>}
 
       <section className="detail-hero">
         <div className="detail-title-row">
@@ -461,22 +535,45 @@ export default function ProjectDetailPage({
             </div>
             <p className="detail-subtitle">{project.structure} ・ {project.areaTsubo.toLocaleString("ja-JP")}坪</p>
           </div>
-          <span className={`status-badge ${isLoss ? "status-loss" : profit > 0 ? "status-profit" : "status-neutral"}`}>
-            <span className="status-dot" />{isLoss ? "赤字" : profit > 0 ? "黒字" : "未算出"}
-          </span>
+          {presentation.badge && <span className={`status-badge ${isLoss ? "status-loss" : profit > 0 ? "status-profit" : "status-neutral"}`}><span className="status-dot" />{presentation.badge}</span>}
         </div>
         <div className="detail-kpis">
-          <div className="detail-kpi"><span>請負金額</span><strong>¥{project.contractPrice.toLocaleString("ja-JP")}</strong></div>
-          <div className="detail-kpi"><span>現在原価</span><strong>¥{project.cost.toLocaleString("ja-JP")}</strong></div>
-          <div className="detail-kpi"><span>粗利</span><strong className={isLoss ? "text-danger" : "text-success"}>¥{profit.toLocaleString("ja-JP")}</strong></div>
+          <div className="detail-kpi"><span>請負金額（税込）</span><strong>¥{project.contractPrice.toLocaleString("ja-JP")}</strong></div>
+          <div className="detail-kpi"><span>登録済み原価</span><strong>¥{project.cost.toLocaleString("ja-JP")}</strong></div>
+          <div className="detail-kpi"><span>{presentation.label}</span><strong className={isLoss ? "text-danger" : locked ? "text-success" : ""}>¥{profit.toLocaleString("ja-JP")}</strong></div>
           <div className="detail-kpi">
-            <span>粗利率</span><strong className={isLoss ? "text-danger" : ""}>{profitMargin === null ? "—" : `${Math.floor(profitMargin)}%`}</strong>
+            <span>{presentation.rateLabel}</span><strong className={isLoss ? "text-danger" : ""}>{profitMargin === null ? "—" : `${Math.floor(profitMargin)}%`}</strong>
           </div>
         </div>
+        <p>金属売却収入（受取額・税込）：¥{project.saleIncome.toLocaleString("ja-JP")}</p>
+        {!locked && <p>{missingCostNote}</p>}
+        {presentation.warning && <p className="text-danger">{presentation.warning}</p>}
+        <p>税込金額を基準に集計</p><p className="accounting-note">{accountingNote}</p><p className="accounting-note">{marginNote}</p>
         <section className="detail-target-panel" aria-labelledby="target-profit-margin-title">
           <h2 id="target-profit-margin-title">目標粗利率</h2>
-          <TargetProfitMargin current={profitMargin} target={project.targetProfitMargin} showDifference />
+          <TargetProfitMargin label={presentation.rateLabel} current={profitMargin} target={project.targetProfitMargin} showDifference />
         </section>
+      </section>
+
+      <section className="project-card profit-controls" aria-label="採算状態">
+        <h2>{presentation.label}</h2>
+        <p>{project.taxBasisConfirmed ? "税込基準の金額確認済み" : "税込基準の金額が未確認です。既存金額は自動変換していません。"}</p>
+        {!locked && <>
+          <p>{taxReviewNote}</p>
+          {!project.taxBasisConfirmed ? <>
+            <label className="tax-check"><input type="checkbox" checked={reviewAcknowledged} disabled={mutationBusy} onChange={event => setReviewAcknowledged(event.target.checked)} />請負金額・原価・売却収入を確認・修正しました</label>
+            <button className="button button-secondary" disabled={!reviewAcknowledged || mutationBusy} onClick={() => void changeFinancialState("tax-basis")}>税込基準の確認済みにする</button>
+          </> : <button className="button button-secondary" disabled={mutationBusy} onClick={() => void changeFinancialState("tax-basis", false)}>金額基準を未確認に戻す</button>}
+          <p>すべての原価・売却収入の入力が完了したことを確認してから採算を確定してください。完工だけでは確定されません。</p>
+          {!project.completedDate && <p>確定するには現場編集で実際の完工日を入力してください。</p>}
+          {isAdmin && <button className="button button-primary" disabled={!project.completedDate || !project.taxBasisConfirmed || mutationBusy} onClick={() => void changeFinancialState("finalize")}>{financialBusy ? "更新中…" : "採算を確定"}</button>}
+        </>}
+        {locked && <>
+          <p>確定日時：{new Date(project.profitFinalizedAt!).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</p>
+          <p>現場・日程・原価・売却収入は変更できません。修正する場合は確定を解除し、修正後に再確定してください。</p>
+          {isAdmin && <button className="button button-secondary" disabled={mutationBusy} onClick={() => void changeFinancialState("reopen")}>{financialBusy ? "更新中…" : "確定を解除"}</button>}
+        </>}
+        {financialError && <p role="alert">{financialError}</p>}
       </section>
 
       <div className="detail-content-grid">
@@ -587,15 +684,18 @@ export default function ProjectDetailPage({
         )}
       </section>
 
-      <form className="project-card cost-form-card" onSubmit={handleCostSubmit}>
+      {!locked && <form className="project-card cost-form-card" onSubmit={handleCostSubmit}>
+        <fieldset disabled={mutationBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <div className="section-heading"><div><p className="eyebrow">ADD COST</p><h2>{editingCostId === null ? "工事原価を登録" : "工事原価を編集"}</h2></div></div>
 
         <div className="form-field">
-          <label>カテゴリ</label>
+          <label htmlFor="cost-category">カテゴリ</label>
 
           <select
+            id="cost-category"
             value={category}
             onChange={(event) => {
+              setPreserveLegacyDisposal(false);
               setCategory(event.target.value as CostCategory);
               setDetail("");
             }}
@@ -617,11 +717,15 @@ export default function ProjectDetailPage({
 
         {detailOptions[category] && (
           <div className="form-field">
-            <label>詳細</label>
+            <label htmlFor="cost-detail">詳細</label>
 
             <select
+              id="cost-detail"
               value={detail}
-              onChange={(event) => setDetail(event.target.value)}
+              onChange={(event) => {
+                if (event.target.value === "金属") setPreserveLegacyDisposal(false);
+                setDetail(event.target.value);
+              }}
               required
               style={{
                 width: "100%",
@@ -650,6 +754,7 @@ export default function ProjectDetailPage({
           </div>
         ) : calculatedLabor ? (
           <div className="form-field">
+            <p>原価計算用の人工単価×人工数で計上する内部原価です。消費税は加算しません。</p>
             <label htmlFor="labor-count">人数（1日分・0.5人単位）</label>
             <input id="labor-count" type="number" min="0.5" max="1000" step="0.5" value={laborCount} onChange={(event) => setLaborCount(event.target.value)} required />
             {effectiveLaborRate == null ? <p role="alert">人工単価が未設定です。<button type="button" className="button button-secondary" onClick={() => navigate(`/projects/${projectId}/edit`)}>現場編集で単価を設定</button></p>
@@ -657,7 +762,7 @@ export default function ProjectDetailPage({
           </div>
         ) : (
           <div className="form-field">
-            <label htmlFor="cost-amount">{category === "DISPOSAL" && detail === "金属" ? "売却金額" : "金額"}</label>
+            <label htmlFor="cost-amount">{category === "DISPOSAL" && detail === "金属" ? "受取額（税込）" : legacyLabor ? "内部原価（税加算なし）" : "支払額（税込）"}</label>
             {legacyLabor && <p>旧形式・人数／単価未記録</p>}
             {legacyDisposal && <p>旧形式・数量／単価／税率未記録</p>}
             <input id="cost-amount" type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} required />
@@ -665,9 +770,10 @@ export default function ProjectDetailPage({
         )}
 
         <div className="form-field">
-          <label>発生日</label>
+          <label htmlFor="cost-occurred-at">発生日</label>
 
           <input
+            id="cost-occurred-at"
             type="date"
             value={occurredAt}
             onChange={(event) => setOccurredAt(event.target.value)}
@@ -676,9 +782,10 @@ export default function ProjectDetailPage({
         </div>
 
         <div className="form-field">
-          <label>メモ</label>
+          <label htmlFor="cost-memo">メモ</label>
 
           <input
+            id="cost-memo"
             value={memo}
             maxLength={200}
             onChange={(event) => setMemo(event.target.value)}
@@ -688,7 +795,7 @@ export default function ProjectDetailPage({
 
         {submitError && <p role="alert">{submitError}</p>}
 
-        <button className="form-submit" type="submit" disabled={isSubmitting || (calculatedLabor && effectiveLaborRate == null) || (calculatedDisposal && (disposalTotal === null || disposalTotal > 2147483647))}>
+        <button className="form-submit" type="submit" disabled={mutationBusy || (calculatedLabor && effectiveLaborRate == null) || (calculatedDisposal && (disposalTotal === null || disposalTotal > 2147483647))}>
           {isSubmitting
             ? editingCostId === null
               ? "登録中..."
@@ -699,11 +806,12 @@ export default function ProjectDetailPage({
         </button>
 
         {editingCostId !== null && (
-          <button className="button-secondary cancel-button" type="button" onClick={cancelCostEdit}>
+          <button className="button-secondary cancel-button" type="button" onClick={() => unsaved.confirmDiscard(cancelCostEdit)}>
             編集をキャンセル
           </button>
         )}
-      </form>
+        </fieldset>
+      </form>}
 
       <section className="project-card detail-section-card history-card">
         <div className="section-heading"><div><p className="eyebrow">HISTORY</p><h2>登録履歴</h2></div><span className="count-badge">{project.costs.length}件</span></div>
@@ -715,7 +823,7 @@ export default function ProjectDetailPage({
         {project.costs.map((entry) => (
           <div key={entry.id} className="cost-row history-row">
             <span className="history-description">
-              {isMetalSale(entry) ? "売却収入" : categoryLabels[entry.category]}
+              {isMetalSale(entry) ? "受取額（税込）" : entry.category === "LABOR" ? "人工（内部原価）" : `${categoryLabels[entry.category]}・支払額（税込）`}
               {entry.detail ? ` / ${normalizeCostDetail(entry.category, entry.detail)}` : ""}
               <LaborCostDescription {...entry} />
               <DisposalCostDescription {...entry} />
@@ -738,19 +846,20 @@ export default function ProjectDetailPage({
               <button className="row-action"
                 type="button"
                 style={{ width: "auto" }}
+                disabled={locked || mutationBusy}
                 onClick={() => startCostEdit(entry)}
               >
                 編集
               </button>
 
-              <button className="row-action row-delete"
+              {isAdmin && <button className="row-action row-delete"
                 type="button"
                 style={{ width: "auto" }}
-                disabled={deletingCostId === entry.id}
+                disabled={locked || mutationBusy}
                 onClick={() => void handleCostDelete(entry.id)}
               >
                 {deletingCostId === entry.id ? "削除中..." : "削除"}
-              </button>
+              </button>}
             </span>
           </div>
         ))}
