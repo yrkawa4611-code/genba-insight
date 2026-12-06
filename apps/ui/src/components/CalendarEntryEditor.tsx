@@ -108,7 +108,7 @@ export default function CalendarEntryEditor({ draft, onClose, onSaved }: Props) 
       <fieldset disabled={saving || completedAction !== null || Boolean(draft.profitFinalizedAt)}>
         <label htmlFor="entry-title">現場名・予定名</label><input id="entry-title" value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} />
         <label htmlFor="entry-recorder">記入者名</label><input id="entry-recorder" value={recorderName} onChange={event => setRecorderName(event.target.value)} required maxLength={100} placeholder="例：田中" />
-        <p className="calendar-help">会社共通のログインのため、記入者名は入力して保存します。</p>
+        <p className="calendar-help">予定に表示する記入者名を入力してください。操作したアカウントは変更履歴に記録します。</p>
         <label htmlFor="entry-start">着工日</label><input id="entry-start" type="date" value={startDate} onChange={event => setStartDate(event.target.value)} required />
         <label htmlFor="entry-end">完工予定日（任意）</label><input id="entry-end" type="date" value={plannedEndDate} min={startDate || undefined} onChange={event => setPlannedEndDate(event.target.value)} />
         {projectId && <p className="calendar-help">日付を変更すると、紐づけた現場の日付も更新します。</p>}

@@ -7,9 +7,9 @@ export function DiscardDialog({ onStay, onDiscard }: { onStay: () => void; onDis
   return <dialog ref={dialog} className="calendar-dialog" aria-labelledby="unsaved-title" onCancel={event => { event.preventDefault(); event.stopPropagation(); onStay(); }}>
     <h2 id="unsaved-title">保存されていない入力内容があります</h2>
     <p>この操作を続けると、変更内容が失われます。</p>
-    <div className="header-actions">
-      <button type="button" autoFocus onClick={onStay}>入力を続ける</button>
-      <button type="button" onClick={onDiscard}>変更を破棄して移動</button>
+    <div className="unsaved-confirm-actions">
+      <button type="button" className="button button-primary" autoFocus onClick={onStay}>入力を続ける</button>
+      <button type="button" className="button button-secondary" onClick={onDiscard}>変更を破棄して移動</button>
     </div>
   </dialog>;
 }
